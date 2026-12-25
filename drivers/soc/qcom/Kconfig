@@ -338,3 +338,11 @@ config QCOM_UBWC_CONFIG
 	  (UBWC) engines across various IP blocks, which need to be initialized
 	  with coherent configuration data. This module functions as a single
 	  source of truth for that information.
+
+config ONYX_ROOT_COMPAT
+	bool "Restore root compatible overwritten by the Onyx bootloader"
+	depends on OF
+	help
+	  Onyx's ABL copies the root compatible/model of its stock dtbo over
+	  the kernel DTB's. Put back the values kept in "onyx,root-compatible"
+	  and "onyx,root-model" early during boot.
