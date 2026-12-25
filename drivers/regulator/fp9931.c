@@ -102,6 +102,38 @@ static int setup_timings(struct fp9931_data *data)
 	return ret;
 }
 
+/*
+ * Optional bits to keep set in CONTROL_REG1 (0x0B) besides the V3P3 enable (bit 1), which the
+ * regulator core owns. The Onyx GC7 Gen 2 vendor driver writes 0x03 at probe and idles at 0x01:
+ * bit 0 is always set there. The register is cached, so the value survives runtime suspend.
+ */
+static int setup_control1(struct fp9931_data *data)
+{
+	u32 bits = 0;
+	int ret;
+
+	/*
+	 * The V3P3 enable bit (bit 1) may still be set by the bootloader or a previous kernel, but
+	 * v3p3 is_enabled() reports off while the device is runtime-suspended, so the regulator
+	 * core never switches it off. Start from a known state: off until a consumer enables it.
+	 */
+	device_property_read_u32(data->dev, "onyx,control1-set-bits", &bits);	/* optional */
+
+	if (bits & ~0x01u) {
+		dev_err(data->dev, "only bit 0 may be set in CONTROL_REG1\n");
+		return -EINVAL;
+	}
+
+	ret = pm_runtime_resume_and_get(data->dev);
+	if (ret < 0)
+		return ret;
+
+	ret = regmap_update_bits(data->regmap, FP9931_REG_CONTROL_REG1, BIT(1) | bits, bits);
+	pm_runtime_put_autosuspend(data->dev);
+
+	return ret;
+}
+
 static int fp9931_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
 			     u32 attr, int channel, long *temp)
 {
@@ -182,19 +214,18 @@ static bool fp9931_volatile_reg(struct device *dev, unsigned int reg)
 	return reg == FP9931_REG_TMST_VALUE;
 }
 
-static const struct reg_default fp9931_reg_default = {
-	.reg = FP9931_REG_VCOM_SETTING,
-	.def = 0x80,
-};
-
 static const struct regmap_config regmap_config = {
 	.reg_bits = 8,
 	.val_bits = 8,
 	.max_register = 12,
 	.cache_type = REGCACHE_FLAT,
 	.volatile_reg = fp9931_volatile_reg,
-	.reg_defaults = &fp9931_reg_default,
-	.num_reg_defaults = 1,
+	/*
+	 * Seed the cache from the chip instead of zeros: otherwise regcache_sync() after runtime
+	 * resume writes 0 over registers this driver never set (on the Onyx GC7 Gen 2 that
+	 * cleared PWRON_DELAY 0x55 and CONTROL_REG1 bit 0, which the vendor keeps set).
+	 */
+	.num_reg_defaults_raw = 13,
 };
 
 static void disable_nopm(void *d)
@@ -470,6 +501,10 @@ static int fp9931_probe(struct i2c_client *client)
 	ret = setup_timings(data);
 	if (ret)
 		return dev_err_probe(&client->dev, ret, "failed to setup timings\n");
+
+	ret = setup_control1(data);
+	if (ret)
+		return dev_err_probe(&client->dev, ret, "failed to setup control register 1\n");
 
 	config.driver_data = data;
 	config.dev = &client->dev;
