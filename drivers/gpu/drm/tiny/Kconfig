@@ -82,6 +82,17 @@ config DRM_PANEL_MIPI_DBI
 	  https://github.com/notro/panel-mipi-dbi/wiki.
 	  To compile this driver as a module, choose M here.
 
+config DRM_ONYX_EPD
+	bool "Onyx Boox Go Color 7 Gen 2 e-ink screen (shadow display)"
+	depends on DRM=y && MMU && OF
+	select DRM_CLIENT_SELECTION
+	select DRM_GEM_SHMEM_HELPER
+	select DRM_KMS_HELPER
+	help
+	  A plain KMS display for the e-ink screen of the Onyx Boox Go Color 7 Gen 2.
+	  Commits are copied into a shadow image that the panel daemon (epdd) reads from
+	  /dev/onyx-epd and turns into e-ink panel updates.
+
 config DRM_PIXPAPER
         tristate "DRM support for PIXPAPER display panels"
         depends on DRM && SPI
