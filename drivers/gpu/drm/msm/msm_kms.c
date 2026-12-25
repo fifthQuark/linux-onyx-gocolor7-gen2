@@ -5,6 +5,7 @@
  * Author: Rob Clark <robdclark@gmail.com>
  */
 
+#include <linux/moduleparam.h>
 #include <linux/aperture.h>
 #include <linux/kthread.h>
 #include <linux/sched/mm.h>
@@ -377,6 +378,16 @@ void msm_kms_shutdown(struct platform_device *pdev)
 		drm_atomic_helper_shutdown(drm);
 }
 
+/*
+ * msm.kms_client=0: no in-kernel client (fbdev/console) on this device. Used when the display
+ * behind MSM is not a normal screen (the Onyx e-ink TCON link, driven by a user-space daemon).
+ * (Not "fbdev": msm_fbdev.c already has an unused msm.fbdev, and two built-in parameters with
+ * one name hit BUG_ON in kernel_add_sysfs_param at late_initcall: v26 boot loop, 2026-12-23.)
+ */
+static bool kms_client = true;
+MODULE_PARM_DESC(kms_client, "Set up the in-kernel DRM client (fbdev emulation)");
+module_param(kms_client, bool, 0400);
+
 void msm_drm_kms_post_init(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
@@ -384,5 +395,6 @@ void msm_drm_kms_post_init(struct device *dev)
 	struct drm_device *ddev = priv->dev;
 
 	drm_kms_helper_poll_init(ddev);
-	drm_client_setup(ddev, NULL);
+	if (kms_client)
+		drm_client_setup(ddev, NULL);
 }

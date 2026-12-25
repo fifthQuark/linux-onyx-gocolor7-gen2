@@ -106,6 +106,7 @@ struct msm_dsi_host {
 	struct drm_device *dev;
 
 	int id;
+	u32 rgb_swap;	/* DSI_*_RGB_SWAP value, "onyx,rgb-swap" on the endpoint */
 
 	void __iomem *ctrl_base;
 	phys_addr_t ctrl_size;
@@ -846,12 +847,10 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
 			data |= DSI_VID_CFG0_DATABUS_WIDEN;
 		dsi_write(msm_host, REG_DSI_VID_CFG0, data);
 
-		/* Do not swap RGB colors */
-		data = DSI_VID_CFG1_RGB_SWAP(SWAP_RGB);
-		dsi_write(msm_host, REG_DSI_VID_CFG1, 0);
+		data = DSI_VID_CFG1_RGB_SWAP(msm_host->rgb_swap);
+		dsi_write(msm_host, REG_DSI_VID_CFG1, data);
 	} else {
-		/* Do not swap RGB colors */
-		data = DSI_CMD_CFG0_RGB_SWAP(SWAP_RGB);
+		data = DSI_CMD_CFG0_RGB_SWAP(msm_host->rgb_swap);
 		data |= DSI_CMD_CFG0_DST_FORMAT(dsi_get_cmd_fmt(mipi_fmt));
 		dsi_write(msm_host, REG_DSI_CMD_CFG0, data);
 
@@ -1950,6 +1949,17 @@ static int dsi_host_parse_dt(struct msm_dsi_host *msm_host)
 			__func__, ret);
 		ret = -EINVAL;
 		goto err;
+	}
+
+	msm_host->rgb_swap = SWAP_RGB;
+	if (!of_property_read_u32(endpoint, "onyx,rgb-swap", &msm_host->rgb_swap)) {
+		if (msm_host->rgb_swap > SWAP_GBR) {
+			DRM_DEV_ERROR(dev, "%s: bad onyx,rgb-swap %u\n", __func__,
+				      msm_host->rgb_swap);
+			msm_host->rgb_swap = SWAP_RGB;
+		} else {
+			DRM_DEV_INFO(dev, "RGB swap %u\n", msm_host->rgb_swap);
+		}
 	}
 
 	ret = of_property_read_string(endpoint, "qcom,te-source", &te_source);
