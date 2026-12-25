@@ -777,6 +777,14 @@ config DRM_PANEL_OLIMEX_LCD_OLINUXINO
 	  Say Y here if you want to enable support for Olimex Ltd.
 	  LCD-OLinuXino panel.
 
+config DRM_PANEL_ONYX_EINK_TCON
+	tristate "Onyx GC7 Gen 2 e-ink TCON DSI link"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	help
+	  DSI command-mode link to the MachXO3 e-ink timing controller of the
+	  Onyx Boox Go Color 7 Gen 2 (bring-up: FPGA power, reset, link).
+
 config DRM_PANEL_ORISETECH_OTA5601A
         tristate "Orise Technology ota5601a RGB/SPI panel"
         depends on SPI
