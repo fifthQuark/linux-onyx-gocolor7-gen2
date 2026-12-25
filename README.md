@@ -54,6 +54,14 @@ python3 tools/onyx/add_overlay_sink.py \
 The `dtbo` image, and all other firmware from the device, are Onyx's and are
 **not** included in this repository.
 
+## Before you boot it: VCOM
+
+The e-ink panel's VCOM is set in the DTS (`vcom` regulator, 1.941 V). That value
+matches one tablet: Onyx's bootloader passes the panel's own value on the stock
+command line as `fp9931:vcom=-<microvolts>`. Your panel may need a different VCOM.
+Check the stock command line of your tablet and change the `vcom` regulator to
+match before booting. A wrong VCOM can damage the panel over time.
+
 ## License
 
 GPL-2.0, like the rest of the Linux kernel (see `COPYING`).
