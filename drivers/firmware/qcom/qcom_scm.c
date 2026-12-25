@@ -27,6 +27,7 @@
 #include <linux/of_platform.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
+#include <linux/reboot.h>
 #include <linux/reset-controller.h>
 #include <linux/remoteproc.h>
 #include <linux/sizes.h>
@@ -1978,6 +1979,36 @@ static int qcom_scm_map_minidump_sram(struct device *dev, void __iomem **out)
 	return 0;
 }
 
+/*
+ * "reboot edl": like the downstream msm-poweroff driver, set the emergency download bit
+ * (bit 0) in TCSR_BOOT_MISC_DETECT and ask for a warm reset; the boot ROM then stays in
+ * EDL (Qualcomm 9008 USB mode). Only done for that exact reboot command.
+ */
+#define QCOM_DLOAD_EDL	BIT(0)
+
+static int qcom_scm_reboot_notify(struct notifier_block *nb, unsigned long action, void *data)
+{
+	const char *cmd = data;
+	int ret;
+
+	if (action != SYS_RESTART || !cmd || strcmp(cmd, "edl") || !__scm ||
+	    !__scm->dload_mode_addr)
+		return NOTIFY_DONE;
+
+	ret = qcom_scm_io_rmw(__scm->dload_mode_addr, QCOM_DLOAD_EDL, QCOM_DLOAD_EDL);
+	if (ret) {
+		dev_err(__scm->dev, "failed to set EDL mode: %d\n", ret);
+		return NOTIFY_DONE;
+	}
+	reboot_mode = REBOOT_WARM;
+	dev_info(__scm->dev, "rebooting to EDL\n");
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block qcom_scm_reboot_nb = {
+	.notifier_call = qcom_scm_reboot_notify,
+};
+
 static int qcom_scm_find_dload_address(struct device *dev, u64 *addr)
 {
 	struct device_node *tcsr;
@@ -2842,6 +2873,9 @@ static int qcom_scm_probe(struct platform_device *pdev)
 	 * disabled below by a clean shutdown/reboot.
 	 */
 	qcom_scm_set_download_mode(scm, download_mode);
+
+	if (scm->dload_mode_addr && register_reboot_notifier(&qcom_scm_reboot_nb))
+		dev_warn(scm->dev, "reboot edl unavailable\n");
 
 	/*
 	 * Disable SDI if indicated by DT that it is enabled by default.
