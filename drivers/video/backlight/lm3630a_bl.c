@@ -14,6 +14,9 @@
 #include <linux/regmap.h>
 #include <linux/gpio/consumer.h>
 #include <linux/pwm.h>
+#include <linux/mutex.h>
+#include <linux/property.h>
+#include <linux/sysfs.h>
 #include <linux/platform_data/lm3630a_bl.h>
 
 #define REG_CTRL	0x00
@@ -53,6 +56,17 @@ struct lm3630a_chip {
 	struct regmap *regmap;
 	struct pwm_device *pwmd;
 	struct pwm_state pwmd_state;
+
+	/*
+	 * Optional colour-temperature ("CCT") frontlight mode: both banks driven together from
+	 * vendor tables indexed [warmth][brightness], exposed as one backlight plus a "warmth"
+	 * attribute (e.g. Onyx Boox e-readers: bank A cold, bank B warm).
+	 */
+	struct backlight_device *blcct;
+	unsigned int cct_steps;		/* brightness and warmth steps, table is steps*steps */
+	unsigned int cct_warmth;
+	u8 *cct_brt_a, *cct_brt_b, *cct_cur_a, *cct_cur_b;
+	struct mutex cct_lock;
 };
 
 /* i2c access */
@@ -91,8 +105,17 @@ static int lm3630a_chip_init(struct lm3630a_chip *pchip)
 	rval = lm3630a_write(pchip, REG_FILTER_STRENGTH, 0x03);
 	/* set Cofig. register */
 	rval |= lm3630a_update(pchip, REG_CONFIG, 0x07, pdata->pwm_ctrl);
-	/* set boost control */
-	rval |= lm3630a_write(pchip, REG_BOOST, 0x38);
+	/*
+	 * set boost control: OVP [6:5], OCP [4:3], slow start, frequency.
+	 * Default 0x38 (24 V OVP). Boards with long LED strings need more
+	 * headroom, e.g. the Onyx Go Color 7 Gen 2 frontlight needs 40 V (0x78).
+	 */
+	{
+		u32 boost = 0x38;
+
+		device_property_read_u32(pchip->dev, "ti,boost-control", &boost);
+		rval |= lm3630a_write(pchip, REG_BOOST, boost & 0xff);
+	}
 	/* set current A */
 	rval |= lm3630a_update(pchip, REG_I_A, 0x1F, 0x1F);
 	/* set current B */
@@ -333,6 +356,149 @@ static const struct backlight_ops lm3630a_bank_b_ops = {
 	.get_brightness = lm3630a_bank_b_get_brightness,
 };
 
+static int lm3630a_cct_apply(struct lm3630a_chip *pchip, unsigned int br)
+{
+	unsigned int i = pchip->cct_warmth * pchip->cct_steps + br;
+	unsigned int en = 0;
+	int ret;
+
+	mutex_lock(&pchip->cct_lock);
+	/* disable sleep */
+	ret = lm3630a_update(pchip, REG_CTRL, 0x80, 0x00);
+	if (ret < 0)
+		goto out;
+	usleep_range(1000, 2000);
+	if (br) {
+		ret = lm3630a_update(pchip, REG_I_A, 0x1F, pchip->cct_cur_a[i] & 0x1F);
+		ret |= lm3630a_write(pchip, REG_I_B, pchip->cct_cur_b[i] & 0x1F);
+		ret |= lm3630a_write(pchip, REG_BRT_A, pchip->cct_brt_a[i]);
+		ret |= lm3630a_write(pchip, REG_BRT_B, pchip->cct_brt_b[i]);
+		if (pchip->cct_brt_a[i])
+			en |= LM3630A_LEDA_ENABLE;
+		if (pchip->cct_brt_b[i])
+			en |= LM3630A_LEDB_ENABLE;
+	} else {
+		ret = lm3630a_write(pchip, REG_BRT_A, 0);
+		ret |= lm3630a_write(pchip, REG_BRT_B, 0);
+	}
+	ret |= lm3630a_update(pchip, REG_CTRL, LM3630A_LEDA_ENABLE | LM3630A_LEDB_ENABLE, en);
+	/* light off (brightness 0 or screen blanked): put the chip to sleep, boost off */
+	if (!br)
+		ret |= lm3630a_update(pchip, REG_CTRL, 0x80, 0x80);
+out:
+	mutex_unlock(&pchip->cct_lock);
+	if (ret < 0)
+		dev_err(pchip->dev, "i2c failed to access (%pe)\n", ERR_PTR(ret));
+	return ret < 0 ? ret : 0;
+}
+
+static int lm3630a_cct_update_status(struct backlight_device *bl)
+{
+	return lm3630a_cct_apply(bl_get_data(bl), backlight_get_brightness(bl));
+}
+
+static const struct backlight_ops lm3630a_cct_ops = {
+	.options = BL_CORE_SUSPENDRESUME,
+	.update_status = lm3630a_cct_update_status,
+};
+
+static ssize_t warmth_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct lm3630a_chip *pchip = bl_get_data(to_backlight_device(dev));
+
+	return sysfs_emit(buf, "%u\n", pchip->cct_warmth);
+}
+
+static ssize_t warmth_store(struct device *dev, struct device_attribute *attr,
+			    const char *buf, size_t count)
+{
+	struct backlight_device *bl = to_backlight_device(dev);
+	struct lm3630a_chip *pchip = bl_get_data(bl);
+	unsigned int val;
+	int ret;
+
+	ret = kstrtouint(buf, 0, &val);
+	if (ret)
+		return ret;
+	if (val >= pchip->cct_steps)
+		return -EINVAL;
+	pchip->cct_warmth = val;
+	ret = lm3630a_cct_apply(pchip, backlight_get_brightness(bl));
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(warmth);
+
+static ssize_t max_warmth_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct lm3630a_chip *pchip = bl_get_data(to_backlight_device(dev));
+
+	return sysfs_emit(buf, "%u\n", pchip->cct_steps - 1);
+}
+static DEVICE_ATTR_RO(max_warmth);
+
+static struct attribute *lm3630a_cct_attrs[] = {
+	&dev_attr_warmth.attr,
+	&dev_attr_max_warmth.attr,
+	NULL
+};
+ATTRIBUTE_GROUPS(lm3630a_cct);
+
+/* returns 0 and fills the tables if the CCT properties are present, -ENOENT if not */
+static int lm3630a_cct_parse(struct lm3630a_chip *pchip)
+{
+	static const char * const names[] = {
+		"ti,cct-brightness-a", "ti,cct-brightness-b",
+		"ti,cct-current-a", "ti,cct-current-b",
+	};
+	u8 **tables[] = { &pchip->cct_brt_a, &pchip->cct_brt_b,
+			  &pchip->cct_cur_a, &pchip->cct_cur_b };
+	u32 steps, warmth = 0;
+	int i, ret;
+
+	if (device_property_read_u32(pchip->dev, "ti,cct-steps", &steps))
+		return -ENOENT;
+	if (steps < 2 || steps > 64)
+		return -EINVAL;
+	for (i = 0; i < ARRAY_SIZE(names); i++) {
+		*tables[i] = devm_kzalloc(pchip->dev, steps * steps, GFP_KERNEL);
+		if (!*tables[i])
+			return -ENOMEM;
+		ret = device_property_read_u8_array(pchip->dev, names[i], *tables[i],
+						    steps * steps);
+		if (ret)
+			return dev_err_probe(pchip->dev, ret, "%s: need %u values\n",
+					     names[i], steps * steps);
+	}
+	device_property_read_u32(pchip->dev, "ti,cct-default-warmth", &warmth);
+	pchip->cct_steps = steps;
+	pchip->cct_warmth = min(warmth, steps - 1);
+	mutex_init(&pchip->cct_lock);
+	return 0;
+}
+
+static int lm3630a_cct_register(struct lm3630a_chip *pchip)
+{
+	struct backlight_properties props;
+	const char *label = "frontlight";
+	u32 br = 0;
+
+	device_property_read_string(pchip->dev, "ti,cct-label", &label);
+	device_property_read_u32(pchip->dev, "ti,cct-default-brightness", &br);
+	memset(&props, 0, sizeof(props));
+	props.type = BACKLIGHT_RAW;
+	/* the vendor tables are already perceptual: tell userspace not to add a curve */
+	props.scale = BACKLIGHT_SCALE_NON_LINEAR;
+	props.max_brightness = pchip->cct_steps - 1;
+	props.brightness = min(br, pchip->cct_steps - 1);
+	pchip->blcct = devm_backlight_device_register(pchip->dev, label, pchip->dev, pchip,
+						      &lm3630a_cct_ops, &props);
+	if (IS_ERR(pchip->blcct))
+		return PTR_ERR(pchip->blcct);
+	if (device_add_groups(&pchip->blcct->dev, lm3630a_cct_groups))
+		dev_warn(pchip->dev, "no warmth attribute\n");
+	return lm3630a_cct_apply(pchip, props.brightness);
+}
+
 static int lm3630a_backlight_register(struct lm3630a_chip *pchip)
 {
 	struct lm3630a_platform_data *pdata = pchip->pdata;
@@ -547,8 +713,12 @@ static int lm3630a_probe(struct i2c_client *client)
 		dev_err(&client->dev, "fail : init chip\n");
 		return rval;
 	}
-	/* backlight register */
-	rval = lm3630a_backlight_register(pchip);
+	/* backlight register: one combined frontlight if CCT tables are given */
+	rval = lm3630a_cct_parse(pchip);
+	if (rval == 0)
+		rval = lm3630a_cct_register(pchip);
+	else if (rval == -ENOENT)
+		rval = lm3630a_backlight_register(pchip);
 	if (rval < 0) {
 		dev_err(&client->dev, "fail : backlight register.\n");
 		return rval;
