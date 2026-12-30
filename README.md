@@ -25,6 +25,7 @@ Every later commit is part of the port:
 | `drivers/video/backlight/lm3630a_bl.c` | Colour-temperature frontlight and boost setting |
 | `drivers/regulator/fp9931.c` | E-ink PMIC register cache fixes |
 | `drivers/firmware/qcom/qcom_scm.c` | `reboot edl` |
+| `drivers/usb/typec/tcpm/tcpm.c` | USB-C hubs that use Power Delivery stay powered in host mode |
 | `drivers/gpu/drm/msm/` | DSI RGB swap property, `msm.kms_client=0` |
 | `drivers/clk/qcom/gcc-sm6350.c`, `drivers/iio/adc/qcom-spmi-adc5.c` | Small SoC fixes |
 

@@ -7061,6 +7061,16 @@ static void _tcpm_pd_vbus_vsafe0v(struct tcpm_port *port)
 
 static void _tcpm_pd_hard_reset(struct tcpm_port *port)
 {
+	/*
+	 * A port without USB PD does not take part in PD signaling. A PD capable
+	 * partner that gets no reply sends hard resets; acting on them would turn
+	 * VBUS off and on for as long as it is attached.
+	 */
+	if (!port->pd_supported) {
+		tcpm_log(port, "Ignoring hard reset, PD is not supported");
+		return;
+	}
+
 	tcpm_log_force(port, "Received hard reset");
 	if (port->bist_request == BDO_MODE_TESTDATA && port->tcpc->set_bist_data)
 		port->tcpc->set_bist_data(port->tcpc, false);
