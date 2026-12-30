@@ -51,8 +51,13 @@ python3 tools/onyx/add_overlay_sink.py \
     arch/arm64/boot/dts/qcom/sm6350-onyx-gocolor7-gen2.dtb dtbo.img gc7g2.dtb
 ```
 
-The `dtbo` image, and all other firmware from the device, are Onyx's and are
-**not** included in this repository.
+The `dtbo` image is Onyx's and is **not** included in this repository.
+
+### Firmware
+
+The GPU needs a signed `a615_zap` file. It is proprietary, so it is kept apart from
+the kernel source, on the [`firmware`](../../tree/firmware) branch. All other
+firmware from the device is **not** included.
 
 ## Before you boot it: VCOM
 
