@@ -22,4 +22,12 @@ an issue.
 
 The GPU also needs `qcom/a630_sqe.fw`, from
 [linux-firmware](https://gitlab.com/kernel-firmware/linux-firmware), and
-`qcom/a619_gmu.bin`, which is not in this repository.
+`qcom/a619_gmu.bin`, which is in neither linux-firmware nor this repository. The file in
+[FairBlobs/FP4-firmware](https://github.com/FairBlobs/FP4-firmware) (Fairphone 4, same GPU)
+is byte for byte the one from this tablet's vendor partition:
+
+```sh
+curl -fLO https://raw.githubusercontent.com/FairBlobs/FP4-firmware/222756885ff5eb24ee89684ef8cfe860a45a54ec/a619_gmu.bin
+echo "9ef10b2b179054fb57af25008e29feb24300c2eaaeabf907bd741786bbacbf2e  a619_gmu.bin" | sha256sum -c
+sudo install -Dm644 a619_gmu.bin /lib/firmware/qcom/a619_gmu.bin
+```
